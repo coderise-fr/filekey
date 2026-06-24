@@ -20,6 +20,7 @@ import {
   type Identity, type Metadata, type ByteSource,
 } from "../src/index.js";
 import { checkSupport, enrollPasskey, getPrfSecret, prfBrowserSupport, deploymentRpId } from "./webauthn.js";
+import { stripDeceptiveChars, safeSaveName } from "./filename.js";
 import * as Contacts from "./contacts.js";
 import { collectFromInput, collectFromDrop, zipBundleToBlob, bundleName, type BundleItem } from "./bundle.js";
 import qrcode from "qrcode-generator"; // tiny, dependency-free QR encoder — bundled offline (no CDN; see send-me-a-file spec §8)
@@ -66,18 +67,27 @@ const extLink = (href: string, text: string) =>
 // onto a new line (the external-link icon is an atomic inline, which would otherwise allow a break).
 const extLinkDot = (href: string, text: string) => `<span class="nobreak">${extLink(href, text)}.</span>`;
 
-const RP_ID = deploymentRpId();
-const NS = new Namespace(RP_ID);
-const SET = new NamespaceSet([RP_ID]);
+// Resolving the deployment's RP-ID can fail by design (e.g. served on a bare public suffix with no
+// <meta name="filekey-rp-id"> — webauthn.deploymentRpId refuses rather than derive a shared namespace).
+// Capture that here so module load doesn't throw into a blank page; init() surfaces it as a clear error.
+let RP_ID: string;
+let NS: Namespace;
+let SET: NamespaceSet;
+let rpIdInitError: string | null = null;
+try {
+  RP_ID = deploymentRpId();
+  NS = new Namespace(RP_ID);
+  SET = new NamespaceSet([RP_ID]);
+} catch (e) {
+  rpIdInitError = (e as Error).message;
+}
 const APP_VERSION = versionManifest.current; // the version string this bundle shipped as
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const $ = (id: string) => document.getElementById(id)!;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-// Strip Unicode bidi override/embedding/isolate controls (U+202A–202E, U+2066–2069). A sender-controlled
-// filename like "photo<U+202E>gpj.exe" otherwise displays/saves as "photo.jpg" but lands on disk as .exe.
-// Override/isolate chars only — NOT the LRM/RLM marks (U+200E/200F) that legitimate RTL filenames use.
-const stripBidi = (s: string) => s.replace(/[\u202a-\u202e\u2066-\u2069]/g, "");
+// Deceptive bidi/invisible-char stripping for filenames lives in filename.ts (stripDeceptiveChars for
+// display, safeSaveName for saving), shared with the offline recover tool so both harden identically.
 let mainInner: HTMLElement;
 let identity: Identity | null = null;
 let allowAutoScroll = false; // suppressed during the intro so the page doesn't auto-scroll on load (mobile)
@@ -232,7 +242,7 @@ class StatusMsg {
 // Middle-ellipsis for filenames: pin the tail (extension) and ellipsize the head, so a long name
 // like "Screenshot ….png.filekey" stays one clean line instead of breaking mid-word on mobile.
 function fnameHtml(filename: string): string {
-  filename = stripBidi(filename); // neutralize bidi-override extension spoofing before display
+  filename = stripDeceptiveChars(filename); // neutralize bidi/invisible-char extension spoofing before display
   const safe = esc(filename);
   if (filename.length <= 16) return `<span class="file_title" title="${safe}">${safe}</span>`;
   const tailLen = Math.min(12, Math.ceil(filename.length * 0.35));
@@ -284,7 +294,7 @@ async function sendFile(blob: Blob, filename: string) {
   }
 }
 
-function sanitizeName(name: string) { return (stripBidi(name).replace(/[\/\\]/g, "_").replace(/[\x00-\x1f]/g, "").trim() || "filekey-output").slice(0, 200); }
+function sanitizeName(name: string) { return safeSaveName(name); }
 // Best-effort detection of a storage-constrained context (notably private/incognito, which caps
 // origin storage hard) so a large-file failure can say so rather than a generic "try again".
 async function storageTooSmallFor(bytes: number): Promise<boolean> {
@@ -863,7 +873,9 @@ const deriveThrowawayIdentity = (): Promise<Identity> =>
 async function sendToMode(toKey: string, rawName?: string) {
   try { decodeShareKey(toKey, SET); }
   catch { await appMsg(["This link is invalid or incomplete. Ask for a fresh one."], ERR); return; }
-  const name = (rawName || "").trim().slice(0, 60);
+  // The name comes straight from the link (#name=), so it's untrusted: strip deceptive bidi/invisible
+  // chars (it's rendered as a label) on top of being framed as an unverified claim below.
+  const name = stripDeceptiveChars((rawName || "").trim()).slice(0, 60);
   // The name comes straight from the link (#name=), so it's unverified. Never assert it as the verified
   // recipient ("only Mom can open it"). State what's cryptographically true (only the link's keyholder can
   // open it) and nudge the sender to confirm the link's provenance for anything sensitive.
@@ -1343,6 +1355,13 @@ function init() {
   dc.innerHTML = SVG.plus; setIcon(dc, "plus_icon");
   initChiz();
   $("version_number_ele").textContent = "v" + APP_VERSION;
+
+  // Refuse to run if this deployment's RP-ID couldn't be resolved safely (e.g. bare public suffix with
+  // no <meta name="filekey-rp-id">). Better a clear message than silently deriving a shared identity.
+  if (rpIdInitError) {
+    void appMsg([`FileKey isn't configured for this domain: ${rpIdInitError}`], ERR);
+    return;
+  }
 
   // "Send me a file" link: a #to=<share key> visitor encrypts to the owner anonymously (throwaway
   // sender) — no passkey, so it bypasses the WebAuthn gate. It still needs a secure context (Web Crypto).

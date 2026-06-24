@@ -18,6 +18,8 @@ const files = [
   "web/bundle.ts",
   "web/worker.ts",
   "web/webauthn.ts",
+  "web/rpid.ts",
+  "web/filename.ts",
   "web/serve.ts",
   "web/sw.js",
   "web/manifest.json",
