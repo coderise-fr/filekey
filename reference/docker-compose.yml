@@ -1,0 +1,49 @@
+# Recette (staging) deployment of the FileKey reference app.
+#
+# Plain HTTP (localhost only — http://localhost is a WebAuthn secure context):
+#   docker compose up --build                      # serve on http://localhost:8080
+#   FILEKEY_PORT=9000 docker compose up --build    # override the host port
+#
+# With automatic HTTPS via Caddy (real domain, reachable on 80/443):
+#   FILEKEY_DOMAIN=recette.example.com docker compose --profile tls up --build
+#   → https://recette.example.com (Let's Encrypt cert obtained automatically)
+#   Don't forget to pin the RP-ID in web/index.html:
+#     <meta name="filekey-rp-id" content="recette.example.com">
+# See DOCKER.md.
+services:
+  filekey:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: filekey-ref:recette
+    container_name: filekey-recette
+    # Published for direct localhost access; behind Caddy it's reached over the
+    # internal network, so this host port is only used by the no-TLS workflow.
+    ports:
+      - "${FILEKEY_PORT:-8080}:80"
+    restart: unless-stopped
+
+  # TLS terminator for recette on a real domain. Enable with `--profile tls`.
+  caddy:
+    image: caddy:2-alpine
+    container_name: filekey-caddy
+    profiles: ["tls"]
+    depends_on:
+      - filekey
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      # Defaults to localhost (Caddy auto-issues a local-CA cert for it); set this
+      # to the real recette domain for a public Let's Encrypt certificate.
+      FILEKEY_DOMAIN: ${FILEKEY_DOMAIN:-localhost}
+    volumes:
+      - ./docker/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data # persisted certificates — avoids Let's Encrypt rate limits
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  caddy_data:
+  caddy_config:

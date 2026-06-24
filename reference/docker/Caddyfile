@@ -1,0 +1,19 @@
+# Caddy : terminaison TLS + reverse-proxy devant le conteneur nginx (filekey).
+# Le domaine vient de $FILEKEY_DOMAIN. Caddy obtient/renouvelle un certificat
+# Let's Encrypt automatiquement quand le domaine est public et joignable sur 80/443.
+#
+# Recette locale sans certificat public : mettez FILEKEY_DOMAIN sur un nom qui
+# résout vers la machine (ex. recette.localhost ou une entrée /etc/hosts) et
+# décommentez `tls internal` ci-dessous — Caddy génère alors un certificat
+# auto-signé via sa CA locale.
+{$FILEKEY_DOMAIN} {
+	reverse_proxy filekey:80
+
+	# tls internal   # ← décommenter pour un certificat auto-signé (recette locale)
+
+	encode gzip zstd
+	log {
+		output stdout
+		format console
+	}
+}
