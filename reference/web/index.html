@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<!-- Self-hosting on a multi-label public suffix (e.g. *.co.uk, *.github.io, *.vercel.app)? The
+     passkey namespace / WebAuthn rp.id is otherwise derived from the hostname and would collapse onto
+     the shared public suffix. Pin your registrable domain so it can't:
+       <meta name="filekey-rp-id" content="your-registrable-domain.example"> -->
 <title>FileKey: encrypt and share files with passkeys</title>
 <link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="manifest" href="/manifest.json">

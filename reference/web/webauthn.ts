@@ -2,6 +2,7 @@
 // The credential is discoverable (residentKey: required), so re-authentication needs no
 // stored credential ID — nothing is stored beyond the passkey (§1.1 rule 1).
 import { PRF_INPUT_SALT, bs } from "../src/index.js";
+import { resolveRpId } from "./rpid.js";
 
 export interface PrfSupport {
   webauthn: boolean;
@@ -39,16 +40,28 @@ function randomBytes(n: number): Uint8Array {
 }
 
 /**
- * The RP-ID / namespace for this deployment, normalized to the registrable domain (apex) so the
- * derived identity survives being served from a subdomain (v1.filekey.app, www.filekey.app, …).
- * This is the same normalization v1 uses, so both apps agree on the rp.id and share the passkey.
- * localhost and bare (≤2-label) hostnames are returned unchanged.
+ * The configured per-deployment RP-ID, read from `<meta name="filekey-rp-id" content="...">`, or null
+ * when absent. Pinning this is the robust way to set the namespace on a multi-label public suffix
+ * (e.g. *.co.uk, *.github.io), where deriving it from the hostname is unsafe (see {@link resolveRpId}).
+ */
+function configuredRpId(): string | null {
+  const meta = typeof document !== "undefined"
+    ? (document.querySelector('meta[name="filekey-rp-id"]') as HTMLMetaElement | null)
+    : null;
+  const v = meta?.content?.trim();
+  return v ? v : null;
+}
+
+/**
+ * The RP-ID / namespace for this deployment. Prefers an explicit `<meta name="filekey-rp-id">`
+ * (validated; the current host must be that RP-ID or a subdomain of it); otherwise derives the
+ * registrable domain (eTLD+1) so the identity survives being served from a subdomain
+ * (v1.filekey.app, www.filekey.app, …). Throws (refusing to proceed) when the host sits directly on a
+ * known public suffix with no explicit RP-ID — the old "last two labels" guess silently produced a
+ * namespace shared by unrelated owners there. localhost is returned unchanged (dev).
  */
 export function deploymentRpId(): string {
-  const host = location.hostname;
-  if (host === "localhost") return host;
-  const parts = host.split(".");
-  return parts.length > 2 ? parts.slice(-2).join(".") : host;
+  return resolveRpId(location.hostname, configuredRpId());
 }
 
 /**

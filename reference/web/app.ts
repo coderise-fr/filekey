@@ -67,9 +67,20 @@ const extLink = (href: string, text: string) =>
 // onto a new line (the external-link icon is an atomic inline, which would otherwise allow a break).
 const extLinkDot = (href: string, text: string) => `<span class="nobreak">${extLink(href, text)}.</span>`;
 
-const RP_ID = deploymentRpId();
-const NS = new Namespace(RP_ID);
-const SET = new NamespaceSet([RP_ID]);
+// Resolving the deployment's RP-ID can fail by design (e.g. served on a bare public suffix with no
+// <meta name="filekey-rp-id"> — webauthn.deploymentRpId refuses rather than derive a shared namespace).
+// Capture that here so module load doesn't throw into a blank page; init() surfaces it as a clear error.
+let RP_ID: string;
+let NS: Namespace;
+let SET: NamespaceSet;
+let rpIdInitError: string | null = null;
+try {
+  RP_ID = deploymentRpId();
+  NS = new Namespace(RP_ID);
+  SET = new NamespaceSet([RP_ID]);
+} catch (e) {
+  rpIdInitError = (e as Error).message;
+}
 const APP_VERSION = versionManifest.current; // the version string this bundle shipped as
 const REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -1344,6 +1355,13 @@ function init() {
   dc.innerHTML = SVG.plus; setIcon(dc, "plus_icon");
   initChiz();
   $("version_number_ele").textContent = "v" + APP_VERSION;
+
+  // Refuse to run if this deployment's RP-ID couldn't be resolved safely (e.g. bare public suffix with
+  // no <meta name="filekey-rp-id">). Better a clear message than silently deriving a shared identity.
+  if (rpIdInitError) {
+    void appMsg([`FileKey isn't configured for this domain: ${rpIdInitError}`], ERR);
+    return;
+  }
 
   // "Send me a file" link: a #to=<share key> visitor encrypts to the owner anonymously (throwaway
   // sender) — no passkey, so it bypasses the WebAuthn gate. It still needs a secure context (Web Crypto).
